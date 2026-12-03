@@ -1,20 +1,29 @@
 import os
-import httpx
 
-EMBEDDING_BASE_URL = os.environ["EMBEDDING_BASE_URL"]
-EMBEDDING_API_KEY = os.environ["EMBEDDING_API_KEY"]
-BATCH_SIZE = 64
+import google.generativeai as genai
 
-def embed(texts:list[str], kind: str = "passage") -> list[list[float]]:
-    embeddings =[]
+GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
+EMBEDDING_MODEL_NAME = "models/gemini-embedding-001"
+EMBEDDING_DIMENSIONS = 1024  # 對應現有 kb_chunks.embedding 的 vector(1024)，沿用 e5 時代的欄位維度
+BATCH_SIZE = 100  # Gemini batchEmbedContents 單次請求上限
+
+_TASK_TYPE_BY_KIND = {
+    "query": "retrieval_query",
+    "passage": "retrieval_document",
+}
+
+def embed(texts: list[str], kind: str = "passage") -> list[list[float]]:
+    genai.configure(api_key=GEMINI_API_KEY)
+    task_type = _TASK_TYPE_BY_KIND[kind]
+
+    embeddings = []
     for i in range(0, len(texts), BATCH_SIZE):
-        batch =texts[i:i + BATCH_SIZE]
-        response = httpx.post(
-            EMBEDDING_BASE_URL,
-            headers={"Authorization" : f"Bearer {EMBEDDING_API_KEY}"},
-            json={"texts": batch, "kind": kind},
-            timeout=30
+        batch = texts[i:i + BATCH_SIZE]
+        result = genai.embed_content(
+            model=EMBEDDING_MODEL_NAME,
+            content=batch,
+            task_type=task_type,
+            output_dimensionality=EMBEDDING_DIMENSIONS,
         )
-        response.raise_for_status()
-        embeddings.extend(response.json()["embeddings"])
+        embeddings.extend(result["embedding"])
     return embeddings
