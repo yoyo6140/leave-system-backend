@@ -9,7 +9,7 @@ from app.auth import get_current_user
 from app.routers.users import require_admin
 
 from app.ai.ingest import split_into_chunks
-from app.ai.client import embed
+from app.ai.client import embed, EMBEDDING_MODEL_NAME
 from app.models import KbChunk
 
 router = APIRouter(prefix="/kb", tags=["kb"])
@@ -74,7 +74,7 @@ def _process_document(document_id: str, content: str, doc_type: str="rule"):
                 chunk_index=i,
                 content=chunk_text,
                 embedding=vector,
-                embedding_model="intfloat/multilingual-e5-large-instruct",
+                embedding_model=EMBEDDING_MODEL_NAME,
             ))
 
         document.status = "ready"
