@@ -1,6 +1,7 @@
 import os
 
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
@@ -106,21 +107,21 @@ def chat(
 {context_text}"""
 
     try:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(
-            model_name="gemini-2.5-flash",
-            system_instruction=system_prompt,
-        )
+        client = genai.Client(api_key=api_key)
 
         # history = 所有訊息（不含最後一則）
         history = [
-            {"role": m.role, "parts": [{"text": m.content}]}
+            types.Content(role=m.role, parts=[types.Part(text=m.content)])
             for m in body.messages[:-1]
         ]
         user_input = body.messages[-1].content
 
-        session  = model.start_chat(history=history)
-        response = session.send_message(user_input)
+        chat = client.chats.create(
+            model="gemini-2.5-flash",
+            config=types.GenerateContentConfig(system_instruction=system_prompt),
+            history=history,
+        )
+        response = chat.send_message(message=user_input)
 
         sources = [
             {

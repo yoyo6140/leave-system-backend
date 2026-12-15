@@ -8,7 +8,7 @@ python-jose[cryptography]
 python-multipart
 fastapi-mail
 pydantic[email]
-google-generativeai
+google-genai
 
 alembic
 pgvector
