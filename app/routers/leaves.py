@@ -3,8 +3,8 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, Query
 from fastapi import status
 from fastapi.responses import JSONResponse
-from sqlalchemy import or_, func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func
+from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import User, LeaveRecord, LeaveStatusLog, LeaveType
 from app.schemas import (
@@ -14,10 +14,9 @@ from app.schemas import (
 )
 from app.auth import get_current_user
 from app.leave_quota import get_all_quotas, get_anniversary_year_start, get_anniversary_year_end, HOURS_PER_DAY
+from app.services.leaves import MANAGER_ROLES, leave_query, build_leave_list_query
 
 router = APIRouter(prefix="/leaves", tags=["leave"])
-
-MANAGER_ROLES = ("sup_admin", "admin")  # 可審核/查看所有人假單的角色
 
 # 編輯/取消允許的來源狀態；通過/退回/銷假允許的 (來源狀態, 目標狀態) -> action
 EDITABLE_STATUSES  = {"待審核", "已拒絕"}
@@ -54,11 +53,6 @@ _LOG_EXAMPLE = {
     "changed_by": 1,
     "changed_at": "2024-06-20T10:00:00",
 }
-
-
-def _leave_query(db: Session):
-    """共用：GET 查詢一律 eager load reviewer_user，避免每筆都多查一次"""
-    return db.query(LeaveRecord).options(joinedload(LeaveRecord.reviewer_user))
 
 
 def _get_leave_type(db: Session, code: str) -> LeaveType | None:
@@ -195,23 +189,7 @@ def get_leaves(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    query = _leave_query(db)
-
-    query_all_users = not mine and current_user.role in MANAGER_ROLES
-    if not query_all_users:
-        query = query.filter(LeaveRecord.user_id == current_user.id)
-
-    if status_filter:
-        query = query.filter(LeaveRecord.status == status_filter)
-
-    if search:
-        conditions = [LeaveRecord.reason.contains(search)]
-        if query_all_users:
-            query = query.join(User, LeaveRecord.user_id == User.id)
-            conditions.append(User.name.contains(search))
-            conditions.append(User.username.contains(search))
-        query = query.filter(or_(*conditions))
-
+    query, _ = build_leave_list_query(db, current_user, status_filter, search, mine)
     query = query.order_by(LeaveRecord.created_at.desc())
 
     total = query.count()
@@ -249,7 +227,7 @@ def get_leave(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    record = _leave_query(db).filter(LeaveRecord.id == id).first()
+    record = leave_query(db).filter(LeaveRecord.id == id).first()
     if not record:
         return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content=fail("LEAVE_NOT_FOUND", "找不到請假紀錄"))
     if current_user.role not in MANAGER_ROLES and record.user_id != current_user.id:
