@@ -166,3 +166,20 @@
 - `sources` 沒有去重——同一份文件若有多個 chunk 被檢索到，會重複列出同一個 `document_id`
 - 檢索沒有相關度門檻，距離太遠的不相關段落仍會被塞進 prompt（目前靠 system prompt 的指示擋住亂答，沒有在檢索層過濾）
 - 規格第 6 節步驟 8（前端串接、顯示引用來源）、步驟 9～10（2-B 工具呼叫，`app/ai/tools.py` 尚未建立）
+
+## eef2660 — feat: embedding 改用 Gemini，取代原本的 Modal/e5
+
+對應 `doc/spec/ai-service.md` 2026-12-03 決策變更。
+
+**問題**：embedding 留在 Modal 的理由原本是模型小、啟動快，冷啟動影響不大（見 `0006e4d` 那次決策）。但實際長期使用下來，Modal 閒置一段時間一樣會釋放 GPU 資源，下次請求照樣要排隊搶 GPU、重新冷啟動，等待時間並沒有比對話模型好多少，體感不佳。
+
+**做了什麼**：
+- `app/ai/client.py` 的 `embed()` 改呼叫 `google.generativeai.embed_content`，模型用 `gemini-embedding-001`，`output_dimensionality=1024` 沿用現有 `kb_chunks.embedding` 欄位維度；`kind="query"`/`"passage"` 對應 Gemini 的 `task_type`（`retrieval_query`/`retrieval_document`），不用再像 e5 系列手動加 `query: `/`passage: ` 前綴
+- `BATCH_SIZE` 改成 100（Gemini `batchEmbedContents` 單次請求上限），取代原本依 Modal `MAX_BATCH=64` 設的分批邏輯
+- `kb.py` 的 `embedding_model` 改用 `client.py` 匯出的 `EMBEDDING_MODEL_NAME` 常數，不再寫死 `"intfloat/multilingual-e5-large-instruct"`
+- `.env.example`、`render.yaml` 移除不再需要的 `EMBEDDING_BASE_URL`/`EMBEDDING_API_KEY`
+- 新增 `app/ai/reindex_kb_gemini.py`：一次性腳本，把既有 `kb_documents` 刪除後用相同內容重新上傳，觸發背景任務用新模型重新向量化（`PUT` 只在 content/type 變動才重新向量化，對內容不變的舊文件沒用；`retry` 又只能用在 `status=failed`，所以用「刪除重傳」繞過去）
+
+**還沒做**：
+- `leave-system-inference`（Modal）這個 repo 之後不再使用，但還沒正式下架／移除部署
+- 舊的 `kb_chunks`（`embedding_model` 還是 e5 那組）要實際跑一次 `reindex_kb_gemini.py` 才會換成新模型的向量，截至本次 commit 還沒在正式環境執行過

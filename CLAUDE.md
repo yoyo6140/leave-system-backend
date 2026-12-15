@@ -54,4 +54,4 @@ alembic upgrade head
 第 12 節「與現況的差異」列的待辦裡，已完成：#2 假別代碼（中文 → 英文代碼）、#9 婚假/喪假改無上限、#1 預扣（待審核也算已佔用）、#10 特休額度改讀 `leave_types`、#4 退回重送、#5 銷假。尚未處理：#3 sup_admin 角色、#6 帳號自動編號、#7 修改密碼 API、#12 `user_logs`，這幾項多數需要前後端一起改。
 
 - 第一階段核心功能：doc/spec/leaves-system.md
-- 第二階段 AI 助理（用 Modal 自架模型取代 Gemini）：doc/spec/ai-service.md
+- 第二階段 AI 助理（RAG 檢索 + Gemini，embedding 與對話生成皆用 Gemini，不再自架於 Modal）：doc/spec/ai-service.md
