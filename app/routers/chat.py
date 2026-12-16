@@ -1,4 +1,6 @@
 import os
+import time
+from datetime import date
 
 from google import genai
 from google.genai import types
@@ -12,6 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.ai.retrieval import search
+from app.ai.tools import TOOL_DECLARATIONS, make_tools
+from app.ai.guardrails import MAX_TURNS, check_tool_call
+from app.ai.trace import log_tool_call, new_trace_id
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -21,7 +26,10 @@ _SYSTEM_PROMPT = """你是請假管理系統的 AI 助理，使用繁體中文�
 - 台灣勞基法第 38 條（特別休假）規定
 - 請假申請、審核、取消流程
 - 假別餘額與計算方式（以到職週年度為基準）
-若問題超出請假範疇，禮貌說明你主要協助請假相關問題。"""
+若問題超出請假範疇，禮貌說明你主要協助請假相關問題。
+
+需要查詢使用者個人的請假額度時，使用 get_my_quota 工具取得正確數字；
+天數、時數一律以工具回傳的結果為準，不得自行計算或推測。"""
 
 
 class ChatMessage(BaseModel):
@@ -39,9 +47,15 @@ class ChatSource(BaseModel):
     chunk_index: int
 
 
+class ChatToolCall(BaseModel):
+    name: str
+    args: dict
+
+
 class ChatResponse(BaseModel):
     reply: str
     sources: list[ChatSource] = []
+    tool_calls: list[ChatToolCall] = []
 
 
 @router.post(
@@ -82,7 +96,7 @@ def chat(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="最後一則訊息必須來自 user",
         )
-    # 檢索失敗（例如 Modal embedding 服務冷啟動逾時）不應該讓整個 /chat 掛掉，
+    # 檢索失敗（例如 embedding 服務暫時無法使用）不應該讓整個 /chat 掛掉，
     # 退化成「沒有檢索到段落」繼續用 Gemini 回答，並讓它知道是服務問題而非真的沒有相關規定
     try:
         retrieved = search(db, body.messages[-1].content, top_k=5)
@@ -102,6 +116,8 @@ def chat(
 
     system_prompt = _SYSTEM_PROMPT + f"""
 
+今天的日期是 {date.today().isoformat()}。
+
 以下是跟使用者問題相關的規章段落，回答時請只根據這些段落的內容，不要自己編造或引用段落以外的資訊。如果段落內容不足以回答，請直接說明你沒有足夠的資訊：
 
 {context_text}"""
@@ -116,12 +132,51 @@ def chat(
         ]
         user_input = body.messages[-1].content
 
-        chat = client.chats.create(
+        tools = make_tools(db, current_user)
+        tool = types.Tool(function_declarations=TOOL_DECLARATIONS)
+
+        chat_session = client.chats.create(
             model="gemini-2.5-flash",
-            config=types.GenerateContentConfig(system_instruction=system_prompt),
+            config=types.GenerateContentConfig(system_instruction=system_prompt, tools=[tool]),
             history=history,
         )
-        response = chat.send_message(message=user_input)
+        response = chat_session.send_message(message=user_input)
+
+        trace_id = new_trace_id()
+        call_history: list[dict] = []   # 本次請求所有工具呼叫，用於護欄判斷
+        tool_calls_out: list[dict] = []  # 回傳給前端的工具呼叫紀錄（不含回傳內容）
+        turn = 0
+
+        # agent 迴圈：模型要求呼叫工具就執行、把結果送回，直到它給出最終回答
+        # 多一輪安全邊界（MAX_TURNS + 1）讓護欄擋下後，模型還有一次機會改成文字回答
+        while response.function_calls and turn <= MAX_TURNS:
+            turn += 1
+            response_parts = []
+            for fc in response.function_calls:
+                name = fc.name
+                args = dict(fc.args or {})
+                t0 = time.monotonic()
+
+                error = check_tool_call(name, args, call_history, turn, tools)
+                exc_name = None
+                if error:
+                    result = {"error": error}
+                else:
+                    try:
+                        result = tools[name](**args)
+                    except Exception as e:
+                        result = {"error": "工具暫時無法使用"}
+                        exc_name = type(e).__name__
+
+                ms = int((time.monotonic() - t0) * 1000)
+                log_tool_call(trace_id, current_user.id, turn, name, args, ms, error or exc_name)
+                call_history.append({"turn": turn, "tool": name})
+                tool_calls_out.append({"name": name, "args": args})
+
+                result_dict = result if isinstance(result, dict) else {"result": result}
+                response_parts.append(types.Part.from_function_response(name=name, response=result_dict))
+
+            response = chat_session.send_message(message=response_parts)
 
         sources = [
             {
@@ -131,7 +186,7 @@ def chat(
             }
             for c in retrieved
         ]
-        return ChatResponse(reply=response.text, sources=sources)
+        return ChatResponse(reply=response.text, sources=sources, tool_calls=tool_calls_out)
 
     except HTTPException:
         raise
