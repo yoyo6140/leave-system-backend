@@ -158,7 +158,8 @@ def _diff_changes(record: LeaveRecord, body) -> dict | None:
         "（即使是 admin、sup_admin 也只看到自己的）——用於「個人請假紀錄」頁面，"
         "與 admin、sup_admin 專用的「員工請假紀錄／審核管理」查詢分開，避免混用。\n\n"
         "帶入 `search` 時比對請假原因；查詢全公司紀錄時（admin、sup_admin 且未加 `mine`）"
-        "同時比對申請人姓名／帳號。"
+        "同時比對申請人姓名／帳號。\n\n"
+        "`start_date`／`end_date` 篩選請假起始日落在區間內，可只帶一邊。"
     ),
     response_model=LeaveListResponse,
     responses={
@@ -183,13 +184,15 @@ def _diff_changes(record: LeaveRecord, body) -> dict | None:
 def get_leaves(
     status_filter: str | None = Query(default=None, alias="status", description="篩選狀態：待審核 / 已通過 / 已拒絕 / 已取消 / 已銷假"),
     search: str = Query(default="", description="關鍵字搜尋請假原因；查詢全公司紀錄時（admin 且未加 mine）同時搜尋申請人姓名／帳號"),
+    start_date: str | None = Query(default=None, description="篩選請假起始日 >= 此日期，格式 YYYY-MM-DD"),
+    end_date:   str | None = Query(default=None, description="篩選請假起始日 <= 此日期，格式 YYYY-MM-DD"),
     page:  int  = Query(default=1,     ge=1,        description="頁碼"),
     limit: int  = Query(default=10,    ge=1, le=500, description="每頁筆數"),
     mine:  bool = Query(default=False,               description="強制只查詢自己的紀錄，即使是 admin 也一樣（個人請假紀錄頁專用）"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    query, _ = build_leave_list_query(db, current_user, status_filter, search, mine)
+    query, _ = build_leave_list_query(db, current_user, status_filter, search, mine, start_date, end_date)
     query = query.order_by(LeaveRecord.created_at.desc())
 
     total = query.count()

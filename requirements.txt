@@ -13,3 +13,5 @@ google-genai
 alembic
 pgvector
 httpx
+
+pytest

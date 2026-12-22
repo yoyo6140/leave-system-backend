@@ -24,12 +24,15 @@ python seed_leave_types.py           # 建立 7 種假別（leave_types 表）
 python seed_employees.py             # 建立測試員工（需先跑過上面兩支）
 python reset_db.py                   # 刪除並重建所有資料表（會清空資料）
 
-# Alembic migration（alembic 沒有列在 requirements.txt，要另外安裝）
+# Alembic migration
 alembic revision --autogenerate -m "描述"
 alembic upgrade head
+
+# 測試（tests/conftest.py 用 SQLite in-memory，不需要真的資料庫）
+pytest tests/ -v
 ```
 
-目前沒有測試套件，也沒有 linter 設定。
+`tests/` 只涵蓋純邏輯與 service 層（`app/leave_quota.py`、`app/services/`、`app/ai/guardrails.py`、`app/ai/ingest.py`），不含需要真實 DB（pgvector）或打 Gemini API 的部分（`app/ai/client.py`、`app/ai/retrieval.py`、`app/routers/chat.py`）——那些目前是 `app/ai/test_*.py` 底下的手動驗證腳本，要連真的 `.env` 才能跑，不在 CI 裡執行。CI（`.github/workflows/ci.yml`）另外有一個 `boot-smoke-test` job，用帶 pgvector 的 Postgres service container 把整個 app 啟動起來，驗證 `create_all()` 跟路由註冊沒有壞掉。目前沒有設定 linter（ruff/flake8 等）。
 
 `alembic/versions/` 目前是空的：還沒有正式部署過，所有 schema 都直接寫在 model 裡由 `create_all()` 建立，沒有舊資料要轉換，所以把之前幾支 migration 都刪了。`leave_types` 的 7 筆種子資料無法靠 `create_all()` 塞進去（它只建表結構、不塞資料），所以另外寫了 `seed_leave_types.py`。**等到正式環境真的有資料之後，之後的欄位變更才需要重新開始寫 Alembic migration**（見下方「啟動流程」）。
 

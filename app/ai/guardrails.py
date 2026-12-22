@@ -2,6 +2,7 @@ from datetime import date
 
 MAX_TURNS = 5
 MAX_CALLS_PER_TOOL = 2  # 同一工具在一次 /chat 請求裡最多呼叫幾次
+_DATE_ARGS = ("as_of", "start_date", "end_date")  # 這些參數名稱一律要求 YYYY-MM-DD
 
 
 def check_tool_call(
@@ -26,11 +27,12 @@ def check_tool_call(
     if same_tool_calls >= MAX_CALLS_PER_TOOL:
         return "這個工具本次對話已經呼叫過，請直接根據現有結果回答"
 
-    as_of = args.get("as_of")
-    if as_of is not None:
-        try:
-            date.fromisoformat(as_of)
-        except (TypeError, ValueError):
-            return "as_of 必須是 YYYY-MM-DD 格式"
+    for key in _DATE_ARGS:
+        value = args.get(key)
+        if value is not None:
+            try:
+                date.fromisoformat(value)
+            except (TypeError, ValueError):
+                return f"{key} 必須是 YYYY-MM-DD 格式"
 
     return None
