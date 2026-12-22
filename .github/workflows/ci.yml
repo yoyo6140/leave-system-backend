@@ -31,7 +31,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: 跑 pytest（純邏輯 + service 層，tests/conftest.py 用 SQLite in-memory，不需要真的資料庫）
-        run: pytest tests/ -v
+        run: python -m pytest tests/ -v
 
   boot-smoke-test:
     runs-on: ubuntu-latest
