@@ -1,3 +1,4 @@
+import logging
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
@@ -14,6 +15,8 @@ from app.routers.overview import router as overview_router
 from app.routers.chat import router as chat_router
 
 from app.routers.kb import router as kb_router
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
 
 
 @asynccontextmanager
