@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: 檢查所有 .py 檔語法
-        run: python -m py_compile $(git ls-files '*.py')
+        run: python -m py_compile $(git -c core.quotePath=false ls-files '*.py')
 
   unit-tests:
     runs-on: ubuntu-latest
