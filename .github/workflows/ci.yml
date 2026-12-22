@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+jobs:
+  syntax-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 檢查所有 .py 檔語法
+        run: python -m py_compile $(git ls-files '*.py')
+
+  unit-tests:
+    runs-on: ubuntu-latest
+    needs: syntax-check
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: 安裝套件
+        run: pip install -r requirements.txt
+
+      - name: 跑 pytest（純邏輯 + service 層，tests/conftest.py 用 SQLite in-memory，不需要真的資料庫）
+        run: pytest tests/ -v
+
+  boot-smoke-test:
+    runs-on: ubuntu-latest
+    needs: syntax-check
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ci_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ci_test
+      GEMINI_API_KEY: dummy-key-for-ci
+      JWT_SECRET: dummy-secret-for-ci
+      MAIL_USERNAME: ci@example.com
+      MAIL_PASSWORD: dummy-password
+      MAIL_FROM: ci@example.com
+      FRONTEND_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: 安裝套件
+        run: pip install -r requirements.txt
+
+      - name: 啟用 pgvector extension（kb_chunks.embedding 欄位需要）
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          PGPASSWORD=postgres psql -h localhost -U postgres -d ci_test -c "CREATE EXTENSION IF NOT EXISTS vector;"
+
+      - name: 啟動 app 驗證（lifespan 建表、路由註冊都正常）
+        run: |
+          python -c "
+          from fastapi.testclient import TestClient
+          from main import app
+
+          with TestClient(app) as client:
+              res = client.get('/docs')
+              assert res.status_code == 200, f'unexpected status {res.status_code}'
+          print('App booted and /docs responded 200')
+          "
